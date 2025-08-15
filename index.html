@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analyse de partie d'échecs</title>
+    <!-- Chargement de la librairie pour l'échiquier -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.css">
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #2c2f33; color: #fff; display: flex; justify-content: center; align-items: flex-start; padding: 20px; margin: 0; }
+        .container { display: flex; gap: 30px; flex-wrap: wrap; justify-content: center; max-width: 1000px; }
+        .board-container { flex: 1; min-width: 320px; max-width: 450px; }
+        .analysis-container { background-color: #36393f; padding: 20px; border-radius: 8px; flex: 1; min-width: 350px; }
+        h2 { margin-top: 0; }
+        #pgnInput { width: calc(100% - 20px); height: 100px; margin-bottom: 10px; background-color: #2c2f33; color: #fff; border: 1px solid #444; border-radius: 5px; padding: 10px; font-family: monospace; }
+        button { background-color: #7289da; color: white; padding: 10px 15px; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; transition: background-color 0.2s; }
+        button:hover { background-color: #677bc4; }
+        button:disabled { background-color: #555; cursor: not-allowed; }
+        .analysis-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        .analysis-table th, .analysis-table td { padding: 10px; text-align: center; border-bottom: 1px solid #444; }
+        .analysis-table th { background-color: #2c2f33; }
+        .analysis-table td:first-child { text-align: left; font-weight: bold; }
+        .move-evaluation { margin-top: 15px; padding: 10px; background-color: #2c2f33; border-radius: 5px; min-height: 50px; }
+        .nav-buttons { margin-top: 10px; display: flex; gap: 10px; }
+        #analysisProgress { margin-top: 15px; font-style: italic; color: #999; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="board-container">
+        <!-- L'échiquier sera généré ici par chessboard.js -->
+        <div id="myBoard" style="width: 100%"></div>
+        <div class="nav-buttons">
+            <button id="startBtn" disabled>« Début</button>
+            <button id="prevBtn" disabled>‹ Précédent</button>
+            <button id="nextBtn" disabled>Suivant ›</button>
+            <button id="endBtn" disabled>Fin »</button>
+        </div>
+        <div id="moveEvaluation" class="move-evaluation"></div>
+    </div>
+
+    <div class="analysis-container">
+        <h2>Analyse de la partie</h2>
+        <textarea id="pgnInput" placeholder="Collez le PGN de votre partie de Chess.com ici..."></textarea>
+        <button id="analyzeBtn">Lancer l'analyse</button>
+        <div id="analysisProgress">En attente d'un PGN...</div>
+        
+        <div id="analysisResult" style="display:none;">
+            <table class="analysis-table">
+                <thead>
+                    <tr>
+                        <th>Statistique</th>
+                        <th id="player1Name">Blanc</th>
+                        <th id="player2Name">Noir</th>
+                    </tr>
+                </thead>
+                <tbody id="statsTable">
+                    <tr><td>Précision</td><td id="accPlayer1">-</td><td id="accPlayer2">-</td></tr>
+                    <tr><td>Brillant (!!)</td><td id="brilliantPlayer1">-</td><td id="brilliantPlayer2">-</td></tr>
+                    <tr><td>Très bon (!)</td><td id="greatPlayer1">-</td><td id="greatPlayer2">-</td></tr>
+                    <tr><td>Meilleur</td><td id="bestPlayer1">-</td><td id="bestPlayer2">-</td></tr>
+                    <tr><td>Excellent</td><td id="excellentPlayer1">-</td><td id="excellentPlayer2">-</td></tr>
+                    <tr><td>Bon</td><td id="goodPlayer1">-</td><td id="goodPlayer2">-</td></tr>
+                    <tr><td>Théorique</td><td id="bookPlayer1">-</td><td id="bookPlayer2">-</td></tr>
+                    <tr><td>Imprécision (?!)</td><td id="inaccuracyPlayer1">-</td><td id="inaccuracyPlayer2">-</td></tr>
+                    <tr><td>Erreur (?)</td><td id="mistakePlayer1">-</td><td id="mistakePlayer2">-</td></tr>
+                    <tr><td>Gaffe (??)</td><td id="blunderPlayer1">-</td><td id="blunderPlayer2">-</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Chargement des librairies JavaScript -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+<script>
+    // Configuration
+    const STOCKFISH_PATH = 'stockfish.js'; // Chemin vers le fichier que vous avez ajouté
+    const ANALYSIS_DEPTH = 15; // Profondeur de l'analyse. Plus c'est élevé, plus c'est précis mais lent.
+
+    // Variables globales
+    var board = null;
+    var game = new Chess();
+    var stockfish = null;
+    var moveHistory = [];
+    var currentMove = -1;
+    var analysisData = [];
+
+    // Initialisation de l'échiquier
+    board = Chessboard('myBoard', {
+        draggable: false,
+        position: 'start',
+        pieceTheme: 'https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/img/chesspieces/wikipedia/{piece}.png'
+    });
+    $(window).resize(board.resize);
+
+    // Initialisation de Stockfish
+    function initStockfish() {
+        if (typeof(Worker) === "undefined") {
+            alert("Votre navigateur ne supporte pas les Web Workers. L'analyse est impossible.");
+            return;
+        }
+        if (stockfish) {
+            stockfish.terminate();
+        }
+        stockfish = new Worker(STOCKFISH_PATH);
+        stockfish.postMessage('uci');
+        stockfish.postMessage('isready');
+    }
+    
+    // Logique principale
+    $(document).ready(function() {
+        initStockfish();
+
+        $('#analyzeBtn').on('click', function() {
+            var pgn = $('#pgnInput').val();
+            if (!pgn) {
+                alert("Veuillez coller un PGN.");
+                return;
+            }
+            if (game.load_pgn(pgn)) {
+                resetUI();
+                moveHistory = game.history({ verbose: true });
+                $('#player1Name').text(game.header().White || 'Blanc');
+                $('#player2Name').text(game.header().Black || 'Noir');
+                game.reset();
+                analysisData = [];
+                analyzeGame();
+            } else {
+                alert("PGN invalide ! Assurez-vous de copier l'intégralité du PGN.");
+            }
+        });
+
+        // Fonctions de navigation
+        $('#startBtn').on('click', function() { currentMove = -1; updateBoard(); });
+        $('#prevBtn').on('click', function() { if (currentMove > -1) { currentMove--; updateBoard(); } });
+        $('#nextBtn').on('click', function() { if (currentMove < moveHistory.length - 1) { currentMove++; updateBoard(); } });
+        $('#endBtn').on('click', function() { currentMove = moveHistory.length - 1; updateBoard(); });
+    });
+
+    // Fonction d'analyse de la partie
+    async function analyzeGame() {
+        $('#analyzeBtn').prop('disabled', true);
+        $('#analysisProgress').text('Analyse en cours...');
+        
+        // Obtenir l'évaluation de la position initiale
+        let prevEval = await getEvaluation(new Chess().fen());
+
+        for (let i = 0; i < moveHistory.length; i++) {
+            const move = moveHistory[i];
+            game.move(move.san);
+            const fen = game.fen();
+            const currentEval = await getEvaluation(fen, move.from + move.to);
+            
+            analysisData.push({
+                move: move,
+                fen: fen,
+                prevScore: prevEval.score,
+                currentScore: currentEval.score,
+                bestMove: currentEval.bestMove
+            });
+            prevEval = currentEval;
+            $('#analysisProgress').text(`Analyse du coup ${i + 1}/${moveHistory.length}`);
+        }
+
+        $('#analysisProgress').text('Analyse terminée !');
+        $('#analyzeBtn').prop('disabled', false);
+        displayAnalysis();
+        currentMove = moveHistory.length - 1;
+        updateBoard();
+        enableNavButtons();
+    }
+
+    // Fonction pour obtenir la meilleure évaluation d'une position
+    function getEvaluation(fen, playedMove = null) {
+        return new Promise(resolve => {
+            let bestMove, score;
+            const listener = function(event) {
+                const message = event.data;
+                if (message.includes('score cp')) {
+                    const parts = message.split(' ');
+                    const cpIndex = parts.indexOf('cp');
+                    if (cpIndex > -1) {
+                         score = parseInt(parts[cpIndex + 1]);
+                    }
+                }
+                if (message.startsWith('bestmove')) {
+                    bestMove = message.split(' ')[1];
+                    stockfish.removeEventListener('message', listener);
+                    // S'assurer que le score n'est pas du mauvais côté
+                    if (fen.split(' ')[1] === 'b') {
+                        score = -score;
+                    }
+                    resolve({ bestMove: bestMove, score: score });
+                }
+            };
+            stockfish.addEventListener('message', listener);
+            stockfish.postMessage('position fen ' + fen);
+            stockfish.postMessage('go depth ' + ANALYSIS_DEPTH);
+        });
+    }
+
+    // Classification des coups (logique simplifiée)
+    function classifyMove(moveData) {
+        const playerMove = moveData.move.from + moveData.move.to;
+        const bestMove = moveData.bestMove;
+        const diff = moveData.prevScore - moveData.currentScore;
+        const cpl = (moveData.move.color === 'w') ? diff : -diff; // Centipawn Loss
+
+        if (playerMove === bestMove) return "Meilleur";
+        if (cpl <= 5) return "Excellent";
+        if (cpl <= 20) return "Bon";
+        if (cpl <= 70) return "Imprécision";
+        if (cpl <= 150) return "Erreur";
+        return "Gaffe";
+    }
+
+    // Affichage des résultats
+    function displayAnalysis() {
+        let stats = {
+            w: { "Brillant": 0, "Très bon": 0, "Meilleur": 0, "Excellent": 0, "Bon": 0, "Théorique": 0, "Imprécision": 0, "Erreur": 0, "Gaffe": 0, total: 0, cplSum: 0 },
+            b: { "Brillant": 0, "Très bon": 0, "Meilleur": 0, "Excellent": 0, "Bon": 0, "Théorique": 0, "Imprécision": 0, "Erreur": 0, "Gaffe": 0, total: 0, cplSum: 0 }
+        };
+
+        for (let i = 0; i < analysisData.length; i++) {
+            const data = analysisData[i];
+            const classification = classifyMove(data);
+            data.classification = classification;
+            
+            const playerStats = stats[data.move.color];
+            playerStats[classification]++;
+            playerStats.total++;
+            const cpl = (data.move.color === 'w') ? (data.prevScore - data.currentScore) : -(data.prevScore - data.currentScore);
+            playerStats.cplSum += Math.max(0, cpl);
+        }
+
+        // Calcul de la précision (basé sur le CPL moyen)
+        const accPlayer1 = Math.max(0, 103 - (stats.w.cplSum / stats.w.total) * 0.4).toFixed(1);
+        const accPlayer2 = Math.max(0, 103 - (stats.b.cplSum / stats.b.total) * 0.4).toFixed(1);
+        
+        $('#accPlayer1').text(accPlayer1 + '%');
+        $('#accPlayer2').text(accPlayer2 + '%');
+        
+        $('#bestPlayer1').text(stats.w['Meilleur']); $('#bestPlayer2').text(stats.b['Meilleur']);
+        $('#excellentPlayer1').text(stats.w['Excellent']); $('#excellentPlayer2').text(stats.b['Excellent']);
+        $('#goodPlayer1').text(stats.w['Bon']); $('#goodPlayer2').text(stats.b['Bon']);
+        $('#inaccuracyPlayer1').text(stats.w['Imprécision']); $('#inaccuracyPlayer2').text(stats.b['Imprécision']);
+        $('#mistakePlayer1').text(stats.w['Erreur']); $('#mistakePlayer2').text(stats.b['Erreur']);
+        $('#blunderPlayer1').text(stats.w['Gaffe']); $('#blunderPlayer2').text(stats.b['Gaffe']);
+        // Ajouter les autres catégories si vous les implémentez
+
+        $('#analysisResult').show();
+    }
+
+    // Mise à jour de l'échiquier et de l'affichage
+    function updateBoard() {
+        var tempGame = new Chess();
+        for (var i = 0; i <= currentMove; i++) {
+            tempGame.move(moveHistory[i].san);
+        }
+        board.position(tempGame.fen());
+        updateMoveEvaluation();
+        updateNavButtons();
+    }
+    
+    function updateMoveEvaluation() {
+        if (currentMove >= 0 && analysisData[currentMove]) {
+            const data = analysisData[currentMove];
+            const moveNum = Math.floor(currentMove / 2) + 1;
+            const turn = (data.move.color === 'w') ? `${moveNum}. ` : `${moveNum}... `;
+            const scoreText = (data.currentScore / 100).toFixed(2);
+            $('#moveEvaluation').html(`<strong>${turn}${data.move.san}</strong> - ${data.classification}<br>
+                Évaluation : ${scoreText} (Meilleur coup : ${data.bestMove})`);
+        } else {
+            $('#moveEvaluation').text('Début de la partie.');
+        }
+    }
+    
+    // Fonctions utilitaires pour l'UI
+    function resetUI() {
+        $('#analysisResult').hide();
+        $('#pgnInput').val('');
+        currentMove = -1;
+        game.reset();
+        board.position('start');
+        disableNavButtons();
+        $('#moveEvaluation').text('');
+        $('#analysisProgress').text("En attente d'un PGN...");
+    }
+
+    function enableNavButtons() {
+        $('.nav-buttons button').prop('disabled', false);
+    }
+    function disableNavButtons() {
+        $('.nav-buttons button').prop('disabled', true);
+    }
+    function updateNavButtons() {
+        $('#prevBtn').prop('disabled', currentMove < 0);
+        $('#startBtn').prop('disabled', currentMove < 0);
+        $('#nextBtn').prop('disabled', currentMove >= moveHistory.length - 1);
+        $('#endBtn').prop('disabled', currentMove >= moveHistory.length - 1);
+    }
+
+</script>
+</body>
+</html>
